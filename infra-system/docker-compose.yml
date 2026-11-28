@@ -65,7 +65,7 @@ services:
       ZOO_4LW_COMMANDS_WHITELIST: "mntr,conf,ruok"
 
   db-episciences:
-    image: "mysql:8.0"
+    image: "mysql:8.4"
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root
@@ -76,9 +76,6 @@ services:
       - "33060:3306"
     volumes:
       - mysql-db-episciences:/var/lib/mysql
-      - type: bind
-        source: ./mysql/episciences/episciences.sql
-        target: /docker-entrypoint-initdb.d/init.sql
       - type: bind
         source: ./mysql/episciences/my.cnf
         target: /etc/mysql/conf.d/my.cnf
@@ -94,7 +91,7 @@ services:
       retries: 10
 
   db-indexing:
-    image: "mysql:8.0"
+    image: "mysql:8.4"
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root
@@ -120,7 +117,7 @@ services:
       retries: 10
 
   db-auth:
-    image: "mysql:8.0"
+    image: "mysql:8.4"
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root
@@ -131,9 +128,6 @@ services:
       - "33062:3306"
     volumes:
       - mysql-db-auth:/var/lib/mysql
-      - type: bind
-        source: ./mysql/auth/cas_users.sql
-        target: /docker-entrypoint-initdb.d/init.sql
     env_file:
       - mysql/auth/mysql.env
     networks:
@@ -146,7 +140,7 @@ services:
       retries: 10
 
   epi-citations-db:
-    image: "mysql:8.0"
+    image: "mysql:8.4"
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root

@@ -9,8 +9,19 @@ This repository contains the shared infrastructure configuration for the [Episci
 
 ## Project Structure
 
-*   **`infra-system/`**: Docker Compose configuration for shared infrastructure (Traefik, Solr, MySQL, phpMyAdmin).
+*   **`infra-system/`**: Docker Compose configuration for shared infrastructure (Traefik, Solr, MySQL 8.4, Mailpit, phpMyAdmin, SonarQube).
 *   **`.github/workflows/`**: Global CI/CD pipelines (Tests, Lint, CodeQL).
+
+## Architecture & Schema Ownership
+
+This repository provides **shared infrastructure engines and networking** for the Episciences ecosystem; application repositories own their own database schemas and migrations.
+
+| Repository | Responsibility |
+| :--- | :--- |
+| **`episciences-infrastructure`** *(this repository)* | Creates `epi-network` and runs shared services: **MySQL 8.4 LTS** (`db-episciences`, `db-auth`, `db-indexing`, `epi-citations-db`), Apache Solr + ZooKeeper, Traefik, Mailpit, phpMyAdmin, and SonarQube. Initializes auxiliary databases (`solr_index`, `epi-citations`, `inbox-local`). |
+| **[CCSDForge/episciences](https://github.com/CCSDForge/episciences)** | Runs the main web/PHP containers and **owns the `episciences` and `cas_users` schemas, SQL migrations, and dev datasets**, loaded via `make dev-setup` / `make load-dev-db`. |
+
+> The `db-episciences` and `db-auth` containers automatically create their empty databases and users from `mysql.env` on first start; populate them from `CCSDForge/episciences` (`make dev-setup` or `make load-dev-db`).
 
 ## Infrastructure (Root)
 
@@ -19,10 +30,12 @@ The root directory contains shared infrastructure configuration managed via a gl
 ### First-time Setup
 
 ```bash
-make up          # creates epi-network, starts all containers
-make db-import   # import all four MySQL databases from SQL init files
+make up          # creates epi-network, starts all containers (MySQL 8.4, Solr, Traefik, Mailpit, phpMyAdmin, SonarQube)
+make db-import   # import shared auxiliary databases (indexing, citations, inbox)
 make solr-setup  # upload configset to ZooKeeper + create Solr collection
 ```
+
+Then initialize the `episciences` and `cas_users` schemas from [CCSDForge/episciences](https://github.com/CCSDForge/episciences) (`make dev-setup` or `make load-dev-db`).
 
 ### Key Commands
 
@@ -36,9 +49,7 @@ make solr-setup  # upload configset to ZooKeeper + create Solr collection
 | `make logs` | View output from containers |
 | `make ps` | List running containers |
 | `make urls` | Show local service URLs |
-| `make db-import` | Import all MySQL databases |
-| `make db-import-episciences` | Import episciences DB only |
-| `make db-import-auth` | Import auth (cas_users) DB only |
+| `make db-import` | Import shared auxiliary databases (`indexing`, `citations`, `inbox`) |
 | `make db-import-indexing` | Import Solr indexing queue DB only |
 | `make db-import-citations` | Import citations DB only |
 | `make db-import-inbox` | Import inbox DB only |
@@ -54,7 +65,8 @@ All URLs use HTTPS with Traefik's auto-signed certificate (browser will show a s
 | :--- | :--- | :--- |
 | Traefik Dashboard | https://traefik.episciences.org/dashboard/ | Proxy routing overview |
 | Solr | https://solr.episciences.org | Search index admin |
-| phpMyAdmin | https://pma.episciences.org | MySQL admin (all 4 DBs) |
+| Mailpit | https://mailpit.episciences.org | Local SMTP & email catch-all UI |
+| phpMyAdmin | https://pma.episciences.org | MySQL 8.4 admin (all 4 DBs) |
 | SonarQube | https://sonar.episciences.org | Code quality & security dashboard |
 
 ### Connected Applications
@@ -65,6 +77,7 @@ Start this infra first (`make up`) before starting any application.
 | Application | Repository | Dev URL | Description |
 | :--- | :--- | :--- | :--- |
 | episciences-gpl | CCSDForge/episciences | https://dev.episciences.org | Main journal platform |
+| episciences-gpl | CCSDForge/episciences | https://manager-dev.episciences.org/dev/ | Journal manager (legacy) |
 | episciences-gpl | CCSDForge/episciences | https://oai-dev.episciences.org | OAI-PMH endpoint |
 | episciences-oai | CCSDForge/episciences-oai | https://oaing-dev.episciences.org | OAI-PMH Next Gen endpoint |
 | episciences-gpl | CCSDForge/episciences | https://data-dev.episciences.org | Portal / data site |
@@ -128,9 +141,11 @@ Add all of the following to `/etc/hosts` to resolve local dev domains:
 ```
 127.0.0.1 traefik.episciences.org
 127.0.0.1 solr.episciences.org
+127.0.0.1 mailpit.episciences.org
 127.0.0.1 pma.episciences.org
 127.0.0.1 sonar.episciences.org
 127.0.0.1 dev.episciences.org
+127.0.0.1 manager-dev.episciences.org
 127.0.0.1 oai-dev.episciences.org
 127.0.0.1 oaing-dev.episciences.org
 127.0.0.1 data-dev.episciences.org

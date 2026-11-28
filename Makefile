@@ -10,7 +10,7 @@ CONFIGSETS_DIR  := /opt/configsets
 .DEFAULT_GOAL := help
 
 .PHONY: help up network build restart down logs ps urls \
-        db-import-episciences db-import-auth db-import-indexing db-import-citations db-import-inbox db-import \
+        db-import-indexing db-import-citations db-import-inbox db-import \
         solr-upload-config solr-create-collection solr-setup
 
 help: ## Show this help message
@@ -79,20 +79,8 @@ ps: ## List containers
 	$(DOCKER_COMPOSE) ps
 
 # ─── MySQL ────────────────────────────────────────────────────────────────────
-
-db-import-episciences: ## Import episciences database (resets existing data)
-	@echo "⏳ Importing episciences DB..."
-	@docker exec -i episciences-db-episciences \
-		mysql -u episciences -pepisciences episciences \
-		< infra-system/mysql/episciences/episciences.sql
-	@echo "✅ episciences DB imported"
-
-db-import-auth: ## Import auth (cas_users) database (resets existing data)
-	@echo "⏳ Importing auth DB..."
-	@docker exec -i episciences-db-auth \
-		mysql -u cas_users -pcas_users cas_users \
-		< infra-system/mysql/auth/cas_users.sql
-	@echo "✅ auth DB imported"
+# Note: episciences and cas_users schemas/dev datasets are owned and loaded by
+# CCSDForge/episciences (`make dev-setup` / `make load-dev-db`).
 
 db-import-indexing: ## Import Solr indexing queue database (resets existing data)
 	@echo "⏳ Importing indexing DB..."
@@ -117,7 +105,7 @@ db-import-inbox: ## Create and import inbox database on db-episciences (resets e
 		< infra-system/mysql/inbox/inbox.schema.sql
 	@echo "✅ inbox DB imported"
 
-db-import: db-import-episciences db-import-auth db-import-indexing db-import-citations db-import-inbox ## Import all databases
+db-import: db-import-indexing db-import-citations db-import-inbox ## Import shared auxiliary databases (indexing, citations, inbox)
 
 # ─── Solr ─────────────────────────────────────────────────────────────────────
 

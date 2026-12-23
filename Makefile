@@ -137,55 +137,65 @@ BOMBADIL_WORKDIR    ?= $(CURDIR)/tmp/bombadil
 BOMBADIL_SPECS_DIR  ?= $(BOMBADIL_WORKDIR)
 BOMBADIL_DURATION   ?= 2m
 BOMBADIL_RUN_LIMIT  ?= 30s
-BOMBADIL_OUT        ?= /work/out.bin
+# Bombadil refuses to overwrite a trace: default names are unique per run
+BOMBADIL_OUT        ?=
+BOMBADIL_STAMP      := $(shell date +%Y%m%d-%H%M%S)
 BOMBADIL_PORT       ?= 1073
 BOMBADIL_TRACE_PATH  = $(if $(filter /%,$(TRACE)),$(TRACE),/work/$(TRACE))
+# Compose resolves relative paths from infra-system/, so make them absolute first
+bombadil_abs         = $(if $(filter /%,$(firstword $(1))),$(1),$(CURDIR)/$(1))
+BOMBADIL_COMPOSE     = BOMBADIL_IMAGE="$(BOMBADIL_IMAGE)" \
+	BOMBADIL_WORKDIR="$(call bombadil_abs,$(BOMBADIL_WORKDIR))" \
+	BOMBADIL_SPECS_DIR="$(call bombadil_abs,$(BOMBADIL_SPECS_DIR))" \
+	$(DOCKER_COMPOSE) --profile bombadil
+# Run as the host user so that traces can be written whatever the host UID/GID
+BOMBADIL_RUN         = $(BOMBADIL_COMPOSE) run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp
 
 bombadil-prepare: network ## Prepare Bombadil container (network, image pull, Traefik aliases, writable workdir)
 	@mkdir -p "$(BOMBADIL_WORKDIR)"
-	@chmod 775 "$(BOMBADIL_WORKDIR)" 2>/dev/null || true
+	@if [ ! -w "$(BOMBADIL_WORKDIR)" ]; then \
+		echo "Error: BOMBADIL_WORKDIR ($(BOMBADIL_WORKDIR)) is not writable by the current user"; \
+		exit 1; \
+	fi
 	@if ! docker image inspect "$(BOMBADIL_IMAGE)" >/dev/null 2>&1; then \
 		echo "Pulling Bombadil image ($(BOMBADIL_IMAGE))..."; \
-		$(DOCKER_COMPOSE) --profile bombadil pull bombadil; \
+		$(BOMBADIL_COMPOSE) pull bombadil; \
 	fi
-	@if ! docker ps --format '{{.Names}}' | grep -qx 'episciences-traefik'; then \
-		echo "Starting Traefik for Bombadil DNS aliases on epi-network..."; \
-		$(DOCKER_COMPOSE) up -d traefik; \
-	fi
+	@$(DOCKER_COMPOSE) up -d traefik
 
-bombadil-test: bombadil-prepare ## Run Bombadil property-based browser test (ORIGIN, WORKDIR, SPECS_DIR, DURATION, OUT, SPEC, EXTRA_ARGS)
-	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+bombadil-test: bombadil-prepare ## Run Bombadil property-based browser test (BOMBADIL_ORIGIN, BOMBADIL_WORKDIR, BOMBADIL_SPECS_DIR, BOMBADIL_DURATION, BOMBADIL_OUT, SPEC, EXTRA_ARGS)
+	$(BOMBADIL_RUN) \
 		bombadil browser test --headless --no-sandbox \
 		--time-limit="$(BOMBADIL_DURATION)" \
-		--output-path="$(BOMBADIL_OUT)" \
+		--output-path="$(or $(BOMBADIL_OUT),/work/out-$(BOMBADIL_STAMP).bin)" \
 		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)
 
-bombadil-fuzz: bombadil-prepare ## Run Bombadil property-based browser fuzz campaign (ORIGIN, WORKDIR, SPECS_DIR, DURATION, RUN_LIMIT, OUT, SPEC, EXTRA_ARGS)
-	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+bombadil-fuzz: bombadil-prepare ## Run Bombadil property-based browser fuzz campaign (BOMBADIL_ORIGIN, BOMBADIL_WORKDIR, BOMBADIL_SPECS_DIR, BOMBADIL_DURATION, BOMBADIL_RUN_LIMIT, BOMBADIL_OUT, SPEC, EXTRA_ARGS)
+	$(BOMBADIL_RUN) \
 		bombadil browser fuzz --headless --no-sandbox \
 		--time-limit-fuzz="$(BOMBADIL_DURATION)" \
 		--time-limit-run="$(BOMBADIL_RUN_LIMIT)" \
-		--output-path="$(BOMBADIL_OUT)" \
+		--output-path="$(or $(BOMBADIL_OUT),/work/out-$(BOMBADIL_STAMP).bin)" \
 		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)
 
-bombadil-inspect: bombadil-prepare ## Launch Bombadil Inspect UI on a trace file (TRACE=out.bin or /work/out.bin, WORKDIR, PORT)
+bombadil-inspect: bombadil-prepare ## Launch Bombadil Inspect UI on a trace file (TRACE=out.bin or /work/out.bin, BOMBADIL_WORKDIR, BOMBADIL_PORT)
 	@if [ -z "$(TRACE)" ]; then \
 		echo "Error: TRACE parameter is required (e.g. TRACE=out.bin or TRACE=/work/out.bin)"; \
 		exit 1; \
 	fi
-	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
-		-p "$(BOMBADIL_PORT):$(BOMBADIL_PORT)" \
+	$(BOMBADIL_RUN) \
+		-p "127.0.0.1:$(BOMBADIL_PORT):$(BOMBADIL_PORT)" \
 		bombadil browser inspect --port "$(BOMBADIL_PORT)" --no-open "$(BOMBADIL_TRACE_PATH)"
 
-bombadil-shrink: bombadil-prepare ## Shrink a failing Bombadil trace (TRACE=out-0.bin or /work/out-0.bin, PROPERTY, SPEC, WORKDIR, SPECS_DIR, DURATION, OUT, EXTRA_ARGS)
+bombadil-shrink: bombadil-prepare ## Shrink a failing Bombadil trace (TRACE=out-0.bin or /work/out-0.bin, PROPERTY, SPEC, BOMBADIL_WORKDIR, BOMBADIL_SPECS_DIR, BOMBADIL_DURATION, BOMBADIL_OUT, EXTRA_ARGS)
 	@if [ -z "$(TRACE)" ]; then \
 		echo "Error: TRACE parameter is required (e.g. TRACE=out-0.bin or TRACE=/work/out-0.bin)"; \
 		exit 1; \
 	fi
-	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+	$(BOMBADIL_RUN) \
 		bombadil browser shrink --headless --no-sandbox \
 		--trace "$(BOMBADIL_TRACE_PATH)" \
 		$(if $(PROPERTY),--property "$(PROPERTY)") \
 		--time-limit="$(BOMBADIL_DURATION)" \
-		--output-path="$(if $(filter /work/out.bin,$(BOMBADIL_OUT)),/work/shrunk.bin,$(BOMBADIL_OUT))" \
+		--output-path="$(or $(BOMBADIL_OUT),/work/shrunk-$(BOMBADIL_STAMP).bin)" \
 		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)

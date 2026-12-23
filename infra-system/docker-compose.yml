@@ -23,6 +23,9 @@ services:
           - manager-dev.episciences.org
           - data-dev.episciences.org
           - manager-ng-dev.episciences.org
+          - api-dev.episciences.org
+          - oai-dev.episciences.org
+          - oaing-dev.episciences.org
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.traefik.rule=Host(`traefik.episciences.org`)"
@@ -273,7 +276,9 @@ services:
       - "traefik.http.services.sonarqube.loadbalancer.server.port=9000"
 
   bombadil:
-    image: antithesishq/bombadil:0.9.0
+    image: "${BOMBADIL_IMAGE:-antithesishq/bombadil:0.9.0}"
+    # Bombadil ignores SIGINT/SIGTERM as PID 1: an init process makes Ctrl-C work
+    init: true
     profiles:
       - bombadil
     shm_size: "1gb"
@@ -292,8 +297,8 @@ services:
         exec bombadil "$$@"
       - --
     volumes:
-      - "${BOMBADIL_WORKDIR:-./tmp/bombadil}:/work"
-      - "${BOMBADIL_SPECS_DIR:-./tmp/bombadil}:/specs:ro"
+      - "${BOMBADIL_WORKDIR:-../tmp/bombadil}:/work"
+      - "${BOMBADIL_SPECS_DIR:-../tmp/bombadil}:/specs:ro"
     networks:
       - epi-network
 

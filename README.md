@@ -56,6 +56,11 @@ Then initialize the `episciences` and `cas_users` schemas from [CCSDForge/episci
 | `make solr-upload-config` | Upload episciences configset to ZooKeeper |
 | `make solr-create-collection` | Create Solr collection `episciences` |
 | `make solr-setup` | Upload configset + create collection |
+| `make bombadil-prepare` | Ensure `epi-network`, Bombadil image, Traefik, and writable workdir are ready |
+| `make bombadil-fuzz` | Run Bombadil property-based browser fuzz campaign (auto-prepares container) |
+| `make bombadil-test` | Run a single Bombadil browser test run (on-demand profile) |
+| `make bombadil-inspect` | Open Bombadil Inspect web UI for a binary trace file |
+| `make bombadil-shrink` | Shrink a failing Bombadil trace to a smaller reproducer |
 
 ### Service URLs (Local Development)
 
@@ -153,6 +158,43 @@ Add all of the following to `/etc/hosts` to resolve local dev domains:
 127.0.0.1 api-dev.episciences.org
 127.0.0.1 manager-ng-dev.episciences.org
 127.0.0.1 inbox-dev.episciences.org
+```
+
+## Bombadil (Property-Based UI Testing)
+
+Bombadil (`antithesishq/bombadil:0.9.0`) is provided as an on-demand Compose service (`profiles: ["bombadil"]`) so it does not consume resources during normal `make up` usage. It is shared across all Episciences web front-ends on `epi-network`.
+
+All `make bombadil-*` targets depend on `bombadil-prepare`, which automatically creates `epi-network` if absent, pulls the pinned Bombadil image if missing locally, starts `episciences-traefik` if stopped, and prepares the writable `BOMBADIL_WORKDIR` (`chmod 775`).
+
+### Networking & TLS
+- Traefik exposes DNS aliases on `epi-network` for `dev.episciences.org`, `manager-dev.episciences.org`, `data-dev.episciences.org`, `manager-ng-dev.episciences.org`, `citations-dev.episciences.org`, and `inbox-dev.episciences.org`, so Bombadil reaches them directly without `--network=host` or `/etc/hosts`.
+- Because `bombadil browser test`/`fuzz` in `0.9.0` does not accept `--browser-option`, the service wraps `/bin/chromium` using `BOMBADIL_CHROMIUM_ARGS` (default: `--ignore-certificate-errors`) to accept Traefik's self-signed dev certificate.
+- Two volumes are mounted: `BOMBADIL_WORKDIR` -> `/work` (writable, for binary trace files) and `BOMBADIL_SPECS_DIR` -> `/specs:ro` (read-only, for TypeScript/JavaScript specifications). The container runs as `browser` (`uid=999`, `gid=1000`), so make sure `BOMBADIL_WORKDIR` is writable by group `1000` (e.g. `chmod 775`).
+
+### Multi-Project Usage Examples
+
+```bash
+# Journal platform (episciences-gpl)
+make bombadil-fuzz BOMBADIL_ORIGIN=https://dev.episciences.org/ BOMBADIL_DURATION=2m
+
+# Legacy manager mode
+make bombadil-fuzz BOMBADIL_ORIGIN=https://manager-dev.episciences.org/dev/ \
+  BOMBADIL_WORKDIR=/path/to/episciences-gpl/tmp/bombadil \
+  BOMBADIL_SPECS_DIR=/path/to/episciences-gpl/tests/bombadil \
+  SPEC=/specs/specs/manager-mode.ts
+
+# Other front-ends (data-dev, manager-ng-dev)
+make bombadil-fuzz BOMBADIL_ORIGIN=https://data-dev.episciences.org/ BOMBADIL_DURATION=2m
+make bombadil-fuzz BOMBADIL_ORIGIN=https://manager-ng-dev.episciences.org/ BOMBADIL_DURATION=2m
+
+# Inspect a trace in your browser at http://localhost:1073
+make bombadil-inspect BOMBADIL_WORKDIR=/path/to/tmp/bombadil TRACE=/work/out-0.bin
+
+# Shrink a failing trace
+make bombadil-shrink BOMBADIL_WORKDIR=/path/to/tmp/bombadil \
+  BOMBADIL_SPECS_DIR=/path/to/tests/bombadil \
+  TRACE=/work/out-0.bin PROPERTY=noDuplicateForwardParams \
+  SPEC=/specs/specs/anonymous.ts BOMBADIL_DURATION=45s
 ```
 
 ---

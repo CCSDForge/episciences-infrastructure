@@ -11,7 +11,8 @@ CONFIGSETS_DIR  := /opt/configsets
 
 .PHONY: help up network build restart down logs ps urls \
         db-import-indexing db-import-citations db-import-inbox db-import \
-        solr-upload-config solr-create-collection solr-setup
+        solr-upload-config solr-create-collection solr-setup \
+        bombadil-prepare bombadil-test bombadil-fuzz bombadil-inspect bombadil-shrink
 
 help: ## Show this help message
 	@echo "📦 Episciences Infrastructure"
@@ -127,3 +128,64 @@ solr-create-collection: ## Create episciences Solr collection (skips if already 
 		|| echo "⚠️  Collection may already exist — check http://localhost:8983/solr/#/~collections"
 
 solr-setup: solr-upload-config solr-create-collection ## Upload configset and create Solr collection
+
+# ─── Bombadil ─────────────────────────────────────────────────────────────────
+
+BOMBADIL_IMAGE      ?= antithesishq/bombadil:0.9.0
+BOMBADIL_ORIGIN     ?= https://dev.episciences.org/
+BOMBADIL_WORKDIR    ?= $(CURDIR)/tmp/bombadil
+BOMBADIL_SPECS_DIR  ?= $(BOMBADIL_WORKDIR)
+BOMBADIL_DURATION   ?= 2m
+BOMBADIL_RUN_LIMIT  ?= 30s
+BOMBADIL_OUT        ?= /work/out.bin
+BOMBADIL_PORT       ?= 1073
+BOMBADIL_TRACE_PATH  = $(if $(filter /%,$(TRACE)),$(TRACE),/work/$(TRACE))
+
+bombadil-prepare: network ## Prepare Bombadil container (network, image pull, Traefik aliases, writable workdir)
+	@mkdir -p "$(BOMBADIL_WORKDIR)"
+	@chmod 775 "$(BOMBADIL_WORKDIR)" 2>/dev/null || true
+	@if ! docker image inspect "$(BOMBADIL_IMAGE)" >/dev/null 2>&1; then \
+		echo "Pulling Bombadil image ($(BOMBADIL_IMAGE))..."; \
+		$(DOCKER_COMPOSE) --profile bombadil pull bombadil; \
+	fi
+	@if ! docker ps --format '{{.Names}}' | grep -qx 'episciences-traefik'; then \
+		echo "Starting Traefik for Bombadil DNS aliases on epi-network..."; \
+		$(DOCKER_COMPOSE) up -d traefik; \
+	fi
+
+bombadil-test: bombadil-prepare ## Run Bombadil property-based browser test (ORIGIN, WORKDIR, SPECS_DIR, DURATION, OUT, SPEC, EXTRA_ARGS)
+	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+		bombadil browser test --headless --no-sandbox \
+		--time-limit="$(BOMBADIL_DURATION)" \
+		--output-path="$(BOMBADIL_OUT)" \
+		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)
+
+bombadil-fuzz: bombadil-prepare ## Run Bombadil property-based browser fuzz campaign (ORIGIN, WORKDIR, SPECS_DIR, DURATION, RUN_LIMIT, OUT, SPEC, EXTRA_ARGS)
+	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+		bombadil browser fuzz --headless --no-sandbox \
+		--time-limit-fuzz="$(BOMBADIL_DURATION)" \
+		--time-limit-run="$(BOMBADIL_RUN_LIMIT)" \
+		--output-path="$(BOMBADIL_OUT)" \
+		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)
+
+bombadil-inspect: bombadil-prepare ## Launch Bombadil Inspect UI on a trace file (TRACE=out.bin or /work/out.bin, WORKDIR, PORT)
+	@if [ -z "$(TRACE)" ]; then \
+		echo "Error: TRACE parameter is required (e.g. TRACE=out.bin or TRACE=/work/out.bin)"; \
+		exit 1; \
+	fi
+	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+		-p "$(BOMBADIL_PORT):$(BOMBADIL_PORT)" \
+		bombadil browser inspect --port "$(BOMBADIL_PORT)" --no-open "$(BOMBADIL_TRACE_PATH)"
+
+bombadil-shrink: bombadil-prepare ## Shrink a failing Bombadil trace (TRACE=out-0.bin or /work/out-0.bin, PROPERTY, SPEC, WORKDIR, SPECS_DIR, DURATION, OUT, EXTRA_ARGS)
+	@if [ -z "$(TRACE)" ]; then \
+		echo "Error: TRACE parameter is required (e.g. TRACE=out-0.bin or TRACE=/work/out-0.bin)"; \
+		exit 1; \
+	fi
+	BOMBADIL_WORKDIR="$(BOMBADIL_WORKDIR)" BOMBADIL_SPECS_DIR="$(BOMBADIL_SPECS_DIR)" $(DOCKER_COMPOSE) --profile bombadil run --rm \
+		bombadil browser shrink --headless --no-sandbox \
+		--trace "$(BOMBADIL_TRACE_PATH)" \
+		$(if $(PROPERTY),--property "$(PROPERTY)") \
+		--time-limit="$(BOMBADIL_DURATION)" \
+		--output-path="$(if $(filter /work/out.bin,$(BOMBADIL_OUT)),/work/shrunk.bin,$(BOMBADIL_OUT))" \
+		$(EXTRA_ARGS) "$(BOMBADIL_ORIGIN)" $(SPEC)

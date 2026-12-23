@@ -19,6 +19,13 @@ services:
         aliases:
           - citations-dev.episciences.org
           - inbox-dev.episciences.org
+          - dev.episciences.org
+          - manager-dev.episciences.org
+          - data-dev.episciences.org
+          - manager-ng-dev.episciences.org
+          - api-dev.episciences.org
+          - oai-dev.episciences.org
+          - oaing-dev.episciences.org
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.traefik.rule=Host(`traefik.episciences.org`)"
@@ -267,6 +274,33 @@ services:
       - "traefik.http.routers.sonarqube-secure.entrypoints=websecure"
       - "traefik.http.routers.sonarqube-secure.tls=true"
       - "traefik.http.services.sonarqube.loadbalancer.server.port=9000"
+
+  bombadil:
+    image: "${BOMBADIL_IMAGE:-antithesishq/bombadil:0.9.0}"
+    # Bombadil ignores SIGINT/SIGTERM as PID 1: an init process makes Ctrl-C work
+    init: true
+    profiles:
+      - bombadil
+    shm_size: "1gb"
+    working_dir: /work
+    environment:
+      BOMBADIL_CHROMIUM_ARGS: "${BOMBADIL_CHROMIUM_ARGS:---ignore-certificate-errors}"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /tmp/bombadil-bin
+        printf '#!/bin/sh\nexec /bin/chromium %s "$$@"\n' "$${BOMBADIL_CHROMIUM_ARGS}" > /tmp/bombadil-bin/chromium
+        chmod +x /tmp/bombadil-bin/chromium
+        export CHROME=/tmp/bombadil-bin/chromium
+        export PATH="/tmp/bombadil-bin:$$PATH"
+        exec bombadil "$$@"
+      - --
+    volumes:
+      - "${BOMBADIL_WORKDIR:-../tmp/bombadil}:/work"
+      - "${BOMBADIL_SPECS_DIR:-../tmp/bombadil}:/specs:ro"
+    networks:
+      - epi-network
 
 networks:
   epi-network:
